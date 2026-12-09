@@ -3,10 +3,13 @@
 Builds an AS-REQ without pre-authentication and classifies the KDC's answer: the account does not exist, needs
 pre-authentication (with the encryption types it has keys for, from PA-ETYPE-INFO2), is disabled, or answered
 with an AS-REP (pre-authentication not required). Only metadata is returned; the encrypted part of an AS-REP is
-never kept or printed."""
+never kept or printed. ``pa_enc_timestamp`` builds RC4-HMAC pre-authentication for opt-in credential checks."""
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
+import math
 import socket
 import struct
 from dataclasses import dataclass, field
@@ -101,12 +104,13 @@ def principal(name_type: int, *names: str) -> bytes:
 
 # --- messages ------------------------------------------------------------------------------------------------------
 
-def as_req(user: str, realm: str, etypes=(18, 17, 23), nonce: int | None = None, pac: bool = True) -> bytes:
+def as_req(user: str, realm: str, etypes=(18, 17, 23), nonce: int | None = None, pac: bool | None = True, extra_padata=()) -> bytes:
+    """pac: True asks for a PAC, False asks for none (KERB-PA-PAC-REQUEST include-pac FALSE), None leaves the request out."""
     realm = realm.upper()
     till = datetime.now(timezone.utc) + timedelta(days=1)
-    padata = []
-    if pac:
-        padata.append(seq(ctx(1, der_int(PA_PAC_REQUEST)), ctx(2, tlv(0x04, seq(ctx(0, tlv(0x01, b"\xff")))))))
+    padata = list(extra_padata)
+    if pac is not None:
+        padata.append(seq(ctx(1, der_int(PA_PAC_REQUEST)), ctx(2, tlv(0x04, seq(ctx(0, tlv(0x01, b"\xff" if pac else b"\x00")))))))
     body = seq(ctx(0, tlv(0x03, b"\x00\x50\x80\x00\x10")),  # forwardable, renewable, canonicalize, renewable-ok
                ctx(1, principal(1, user)),
                ctx(2, gstr(realm)),
@@ -130,6 +134,7 @@ class Reply:
     salts: list = field(default_factory=list)
     realm: str = ""
     text: str = ""
+    ticket_len: int = 0            # AS-REP: size of the ticket's encrypted part (grows with the PAC)
 
     @property
     def exists(self) -> bool | None:
@@ -152,7 +157,14 @@ def parse(data: bytes) -> Reply:
         _, s, _ = read_tlv(body)
         f = fields(s)
         enc = fields(read_tlv(f[6])[1]) if 6 in f else {}
-        return Reply("as-rep", etypes=[as_int(enc[0])] if 0 in enc else [], realm=as_str(f[3]) if 3 in f else "")
+        tlen = 0
+        if 5 in f:
+            try:
+                tf = fields(read_tlv(read_tlv(f[5])[1])[1])                # Ticket ::= [APPLICATION 1] SEQUENCE
+                tlen = len(read_tlv(fields(read_tlv(tf[3])[1])[2])[1])    # enc-part [3] EncryptedData, cipher [2]
+            except (ValueError, KeyError, IndexError):
+                tlen = len(f[5])
+        return Reply("as-rep", etypes=[as_int(enc[0])] if 0 in enc else [], realm=as_str(f[3]) if 3 in f else "", ticket_len=tlen)
     if tag != 0x7E:
         raise ValueError("not a Kerberos reply (tag 0x%02x)" % tag)
     _, s, _ = read_tlv(body)
@@ -176,8 +188,33 @@ def parse(data: bytes) -> Reply:
     return r
 
 
+_UDP_ONLY: set = set()                      # KDCs whose TCP port did not connect: use UDP for them from then on
+
+
 def exchange(host: str, msg: bytes, timeout: float = 5.0, port: int = 88) -> bytes:
-    with socket.create_connection((host, port), timeout=timeout) as s:
+    """One Kerberos request / reply: TCP, falling back to UDP when the TCP port does not connect (filtered 88/tcp).
+    A UDP reply of KRB_ERR_RESPONSE_TOO_BIG is returned as it is (the caller sees error 52)."""
+    if (host, port) not in _UDP_ONLY:
+        try:
+            sock = socket.create_connection((host, port), timeout=timeout)
+        except (ConnectionRefusedError, socket.timeout, TimeoutError):
+            _UDP_ONLY.add((host, port))
+        else:
+            return _exchange_tcp(sock, msg, timeout)
+    return _exchange_udp(host, msg, timeout, port)
+
+
+def _exchange_udp(host: str, msg: bytes, timeout: float, port: int) -> bytes:
+    fam = socket.AF_INET6 if ":" in host else socket.AF_INET
+    with socket.socket(fam, socket.SOCK_DGRAM) as s:
+        s.settimeout(timeout)
+        s.connect((host, port))
+        s.send(msg)
+        return s.recv(65535)
+
+
+def _exchange_tcp(sock, msg: bytes, timeout: float) -> bytes:
+    with sock as s:
         s.settimeout(timeout)
         s.sendall(struct.pack(">I", len(msg)) + msg)
         hdr = _recv(s, 4)
@@ -213,3 +250,108 @@ SET_DES_CRC, SET_DES_MD5, SET_RC4, SET_AES128, SET_AES256 = 1, 2, 4, 8, 16
 def supported_names(v: int) -> list[str]:
     names = [(SET_DES_CRC, "DES-CBC-CRC"), (SET_DES_MD5, "DES-CBC-MD5"), (SET_RC4, "RC4"), (SET_AES128, "AES128"), (SET_AES256, "AES256")]
     return [n for b, n in names if v & b]
+
+
+# --- RC4-HMAC pre-authentication (RFC 4757), for opt-in credential checks ---------------------------------------------
+def rc4(key: bytes, data: bytes) -> bytes:
+    S = list(range(256))
+    j = 0
+    for i in range(256):
+        j = (j + S[i] + key[i % len(key)]) & 0xFF
+        S[i], S[j] = S[j], S[i]
+    out, i, j = bytearray(), 0, 0
+    for b in data:
+        i = (i + 1) & 0xFF
+        j = (j + S[i]) & 0xFF
+        S[i], S[j] = S[j], S[i]
+        out.append(b ^ S[(S[i] + S[j]) & 0xFF])
+    return bytes(out)
+
+
+def rc4_hmac_encrypt(key: bytes, usage: int, plaintext: bytes, confounder: bytes | None = None) -> bytes:
+    k1 = hmac.new(key, struct.pack("<I", usage), hashlib.md5).digest()
+    data = (confounder if confounder is not None else os.urandom(8)) + plaintext
+    chk = hmac.new(k1, data, hashlib.md5).digest()
+    k3 = hmac.new(k1, chk, hashlib.md5).digest()
+    return chk + rc4(k3, data)
+
+
+def rc4_hmac_decrypt(key: bytes, usage: int, blob: bytes) -> bytes:
+    k1 = hmac.new(key, struct.pack("<I", usage), hashlib.md5).digest()
+    chk, enc = blob[:16], blob[16:]
+    k3 = hmac.new(k1, chk, hashlib.md5).digest()
+    data = rc4(k3, enc)
+    if not hmac.compare_digest(hmac.new(k1, data, hashlib.md5).digest(), chk):
+        raise ValueError("RC4-HMAC checksum mismatch")
+    return data[8:]
+
+
+def pa_enc_timestamp(nt_hash: bytes) -> bytes:
+    """PA-DATA (type 2) with the current time encrypted under the account's RC4 key (its NT hash), key usage 1."""
+    now = datetime.now(timezone.utc)
+    ts = seq(ctx(0, gtime(now)), ctx(1, der_int(now.microsecond)))
+    enc = seq(ctx(0, der_int(23)), ctx(2, tlv(0x04, rc4_hmac_encrypt(nt_hash, 1, ts))))
+    return seq(ctx(1, der_int(2)), ctx(2, tlv(0x04, enc)))
+
+
+# --- AES (RFC 3961 / 3962): enough to build PA-ENC-TIMESTAMP for AES-only accounts --------------------------------------
+
+def _nfold(data: bytes, n: int) -> bytes:
+    def rot13(b: bytes, bits: int) -> bytes:
+        q, r = divmod(bits % (len(b) * 8), 8)
+        return bytes(((b[i - q] >> r) | (b[i - q - 1] << (8 - r))) & 0xFF for i in range(len(b)))
+
+    def add(a: bytes, b: bytes) -> bytes:
+        v = [x + y for x, y in zip(a, b)]
+        while any(x > 0xFF for x in v):
+            v = [(v[i - len(v) + 1] >> 8) + (v[i] & 0xFF) for i in range(len(v))]
+        return bytes(v)
+    lcm = n * len(data) // math.gcd(n, len(data))
+    big = b"".join(rot13(data, 13 * i) for i in range(lcm // len(data)))
+    out = big[:n]
+    for p in range(n, lcm, n):
+        out = add(out, big[p:p + n])
+    return out
+
+
+def _dk(key: bytes, constant: bytes) -> bytes:
+    from . import _aes
+    block = _nfold(constant, 16)
+    out = b""
+    while len(out) < len(key):
+        block = _aes.encrypt_block_any(key, block)
+        out += block
+    return out[:len(key)]
+
+
+def aes_string_to_key(password: str, salt: str, etype: int = 18, iterations: int = 4096) -> bytes:
+    size = 32 if etype == 18 else 16
+    tkey = hashlib.pbkdf2_hmac("sha1", password.encode("utf-8"), salt.encode("utf-8"), iterations, size)
+    return _dk(tkey, b"kerberos")
+
+
+def _cts_encrypt(key: bytes, data: bytes) -> bytes:
+    from . import _aes
+    if len(data) == 16:
+        return _aes.encrypt_block_any(key, data)
+    pad = data + bytes(-len(data) % 16)
+    c = _aes.cbc_encrypt(key, bytes(16), pad)
+    n = len(pad) // 16
+    last = len(data) - 16 * (n - 1)
+    return c[:16 * (n - 2)] + c[16 * (n - 1):] + c[16 * (n - 2):16 * (n - 2) + last]
+
+
+def aes_encrypt(key: bytes, usage: int, plaintext: bytes, confounder: bytes | None = None) -> bytes:
+    """RFC 3962 encrypt: CTS(Ke, confounder | plaintext) | HMAC-SHA1-96(Ki, confounder | plaintext)."""
+    ke = _dk(key, struct.pack(">I", usage) + b"\xAA")
+    ki = _dk(key, struct.pack(">I", usage) + b"\x55")
+    data = (confounder if confounder is not None else os.urandom(16)) + plaintext
+    return _cts_encrypt(ke, data) + hmac.new(ki, data, hashlib.sha1).digest()[:12]
+
+
+def pa_enc_timestamp_aes(key: bytes, etype: int = 18) -> bytes:
+    """PA-DATA (type 2) with the current time encrypted under an AES key (aes_string_to_key), key usage 1."""
+    now = datetime.now(timezone.utc)
+    ts = seq(ctx(0, gtime(now)), ctx(1, der_int(now.microsecond)))
+    enc = seq(ctx(0, der_int(etype)), ctx(2, tlv(0x04, aes_encrypt(key, 1, ts))))
+    return seq(ctx(1, der_int(2)), ctx(2, tlv(0x04, enc)))

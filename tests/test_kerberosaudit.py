@@ -113,3 +113,22 @@ def test_realm_from_domain_argument():
 
 def test_needs_something(capsys):
     assert cli.main(["10.0.0.10", "--no-kdc"]) == 2
+
+
+# -- final pass: UDP fallback when 88/tcp does not connect --------------------------
+def test_exchange_falls_back_to_udp():
+    import socket as _s
+    import threading as _t
+    from kerberosaudit import _krb
+    u = _s.socket(_s.AF_INET, _s.SOCK_DGRAM)
+    u.bind(("127.0.0.1", 0))
+    port = u.getsockname()[1]                     # nothing listens on this TCP port
+
+    def h():
+        d, a = u.recvfrom(4096)
+        u.sendto(b"REPLY:" + d[:4], a)
+    _t.Thread(target=h, daemon=True).start()
+    _krb._UDP_ONLY.discard(("127.0.0.1", port))
+    assert _krb.exchange("127.0.0.1", b"\x6a\x81\x00\x00", 2, port) == b"REPLY:\x6a\x81\x00\x00"
+    assert ("127.0.0.1", port) in _krb._UDP_ONLY
+    u.close()
