@@ -4,6 +4,10 @@
 
 **Find AS-REP roastable and Kerberoastable accounts, DES / RC4 still issued by the KDC, accounts without AES keys and admins outside Protected Users — without requesting a single ticket hash.**
 
+![KerberosAudit — a real run](docs/demo.svg)
+
+<sub>A real run, recorded for this README — where it ran is in the window title and under [Tested against](#tested-against).</sub>
+
 Kerberoasting and AS-REP roasting are on almost every internal pentest report, and the evidence that matters to
 the client is *which* accounts, *how weak* their tickets are and *whether any of them is an admin* — not a file of
 hashes. KerberosAudit answers exactly that and stays read-only: it never requests a service ticket and never keeps

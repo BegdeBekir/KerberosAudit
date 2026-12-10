@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1225" height="438" viewBox="0 0 1225 438" role="img" aria-label="kerberosaudit — network lab (Samba AD + services)">
+<rect width="1225" height="438" rx="10" fill="#0d1117"/>
+<rect width="1225" height="30" rx="10" fill="#161b22"/><rect y="20" width="1225" height="10" fill="#161b22"/>
+<circle cx="18" cy="15" r="6" fill="#ff5f57"/><circle cx="38" cy="15" r="6" fill="#febc2e"/><circle cx="58" cy="15" r="6" fill="#28c840"/>
+<text x="612" y="19" text-anchor="middle" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12">kerberosaudit — network lab (Samba AD + services)</text>
+<g font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" xml:space="preserve" style="white-space:pre">
+<text x="20" y="62"><tspan fill="#3fb950" font-weight="bold">$ </tspan><tspan fill="#e6edf3">kerberosaudit --from scan.json -u auditor -p '***' -d lab.local</tspan></text>
+<text x="20" y="89"><tspan fill="#79c0ff" font-weight="bold">DC          ACCOUNT          ISSUE             DETAIL                                                        ENCRYPTION                PWD AGE (d)  A…</tspan></text>
+<text x="20" y="107"><tspan fill="#484f58">----------  ---------------  ----------------  ------------------------------------------------------------  ------------------------  -----------  -…</tspan></text>
+<text x="20" y="125"><tspan fill="#c9d1d9">10.77.0.10  asrep_user       AS-REP roastable  flag set, but the KDC still asked for pre-auth (KDC_ERR_PRE…  not set (RC4 by default)  1</tspan></text>
+<text x="20" y="143"><tspan fill="#c9d1d9">10.77.0.10  svc_sql          Kerberoastable    MSSQLSvc/sql01.lab.local:1433                                 RC4                       1</tspan></text>
+<text x="20" y="161"><tspan fill="#c9d1d9">10.77.0.10  svc_iis          Kerberoastable    HTTP/iis.lab.local                                            not set (RC4 by default)  1</tspan></text>
+<text x="20" y="179"><tspan fill="#c9d1d9">10.77.0.10  old_admin        Kerberoastable    HTTP/intranet.lab.local                                       not set (RC4 by default)  1            y…</tspan></text>
+<text x="20" y="197"><tspan fill="#c9d1d9">10.77.0.10  helpdesk         DES enabled       msDS-SupportedEncryptionTypes / USE_DES_KEY_ONLY              DES-CBC-CRC, DES-CBC-MD5  1</tspan></text>
+<text x="20" y="215"><tspan fill="#c9d1d9">10.77.0.10  Protected Users  membership        0 member(s); 3 enabled tier-0 admin(s) outside</tspan></text>
+<text x="20" y="233"><tspan fill="#c9d1d9">10.77.0.10  auditor          KDC               keys for this account                                         aes256-cts-hmac-sha1-96</tspan></text>
+<text x="20" y="251"><tspan fill="#c9d1d9">10.77.0.10  auditor          KDC DES           refused (KDC_ERR_ETYPE_NOSUPP)</tspan></text>
+<text x="20" y="269"><tspan fill="#c9d1d9">10.77.0.10  auditor          KDC RC4           allowed                                                       rc4-hmac</tspan></text>
+<text x="20" y="305"><tspan fill="#79c0ff" font-weight="bold">SEVERITY  TARGET          FINDING</tspan></text>
+<text x="20" y="323"><tspan fill="#484f58">--------  --------------  -------------------------------------------------------------------------</tspan></text>
+<text x="20" y="341"><tspan fill="#ff5c5c" font-weight="bold">CRITICAL</tspan><tspan fill="#c9d1d9">  10.77.0.10:389  3 user account(s) with SPNs (Kerberoasting)</tspan></text>
+<text x="20" y="359"><tspan fill="#f5d547" font-weight="bold">MEDIUM</tspan><tspan fill="#c9d1d9">    10.77.0.10:88   1 account(s) do not require Kerberos pre-authentication (AS-REP roasting)</tspan></text>
+<text x="20" y="377"><tspan fill="#f5d547" font-weight="bold">MEDIUM</tspan><tspan fill="#c9d1d9">    10.77.0.10:88   KDC still issues RC4 (RC4-HMAC) Kerberos tickets</tspan></text>
+<text x="20" y="395"><tspan fill="#f5d547" font-weight="bold">MEDIUM</tspan><tspan fill="#c9d1d9">    10.77.0.10:389  1 account(s) allow DES Kerberos encryption</tspan></text>
+<text x="20" y="413"><tspan fill="#5dade2" font-weight="bold">LOW</tspan><tspan fill="#c9d1d9">       10.77.0.10:389  3 tier-0 admin(s) are not in Protected Users</tspan></text>
+</g>
+</svg>
